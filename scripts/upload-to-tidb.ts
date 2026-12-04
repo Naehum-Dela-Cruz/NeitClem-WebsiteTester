@@ -32,6 +32,7 @@ async function syncToTiDB() {
   const resultsFile = path.resolve('docs/data/applications-ok-results.json');
   const assignmentsFile = path.resolve('docs/data/assignments.json');
   const e2eFile = path.resolve('docs/data/e2e-results.json');
+  const skipE2EResults = process.env.SKIP_E2E_RESULTS === 'true';
 
   if (!fs.existsSync(resultsFile)) {
     console.warn(`⚠️ Results file not found at ${resultsFile}. Nothing to sync.`);
@@ -45,7 +46,7 @@ async function syncToTiDB() {
   }
 
   let e2eData: Record<string, string | E2EResult> = {};
-  if (fs.existsSync(e2eFile)) {
+  if (!skipE2EResults && fs.existsSync(e2eFile)) {
     try {
       e2eData = JSON.parse(fs.readFileSync(e2eFile, 'utf-8'));
     } catch {
@@ -90,6 +91,22 @@ async function syncToTiDB() {
     const devMap = new Map<string, number>();
     for (const r of devRows as { developer_id: number; developer_name: string }[]) {
       devMap.set(r.developer_name.toLowerCase(), r.developer_id);
+    }
+
+    const previousE2EStatus = new Map<number, string | null>();
+    if (skipE2EResults) {
+      const [statusRows]: any = await connection.query(`
+        SELECT f.app_id, f.e2e_status
+        FROM fact_application_test_execution f
+        INNER JOIN (
+          SELECT app_id, MAX(execution_id) AS latest_execution_id
+          FROM fact_application_test_execution
+          GROUP BY app_id
+        ) latest ON f.execution_id = latest.latest_execution_id
+      `);
+      for (const row of statusRows) {
+        previousE2EStatus.set(row.app_id, row.e2e_status);
+      }
     }
 
     // 2. Create record in dim_test_run
@@ -152,13 +169,13 @@ async function syncToTiDB() {
     let insertedCount = 0;
     for (const res of testResults) {
       let appId = appMap.get(res.name);
-      if (!appId) {
+      if (appId === undefined) {
         const [insertedApp]: any = await connection.query(
           `INSERT INTO dim_application (app_name, category, target_url) VALUES (?, 'Uncategorized', ?)`,
           [res.name, res.url]
         );
-        appId = insertedApp.insertId;
-        appMap.set(res.name, appId!);
+        appId = Number(insertedApp.insertId);
+        appMap.set(res.name, appId);
       }
 
       const assignedDevName = (assignments[res.name] || '').trim().toLowerCase();
@@ -178,8 +195,10 @@ async function syncToTiDB() {
         }
       } catch { }
 
-      let e2eStatus: string | null = null;
-      if (e2eData[res.name]) {
+      let e2eStatus: string | null = skipE2EResults
+        ? previousE2EStatus.get(appId) ?? null
+        : null;
+      if (!skipE2EResults && e2eData[res.name]) {
         const val = e2eData[res.name];
         e2eStatus = typeof val === 'string' ? val : val.status;
       }

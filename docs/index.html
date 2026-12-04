@@ -643,7 +643,6 @@
     // ── State ─────────────────────────────────────────────────────────────────
     let tableRows = [];   // loaded from TiDB API /api/applications
     let developers = {};   // { appName: 'Christian'|'Jaykim'|'Rey'|'' } — from TiDB API
-    let e2eResults = {};   // from TiDB / e2e API
     let sortCol = '';
     let sortAsc = true;
     let charts = {};
@@ -681,10 +680,6 @@
       } catch (err) {
         console.error('Could not sync assignment to TiDB:', err);
       }
-    }
-
-    async function loadE2EResults() {
-      // Future endpoint if needed
     }
 
     // ── Fetch fresh data straight from TiDB ────────────────────────────────────
@@ -846,7 +841,7 @@
       const devFilter = document.getElementById('filterDev').value;
 
       let rows = tableRows.map(r => {
-        const e2e = e2eResults[r.name] || null;
+        const e2e = r.e2eStatus ? { status: r.e2eStatus } : null;
         const e2eText = e2e ? (typeof e2e === 'string' ? e2e : (e2e.status || '')) : '';
         return {
           ...r,
@@ -921,7 +916,7 @@
 
     // ── Init ──────────────────────────────────────────────────────────────────
     (async () => {
-      await Promise.all([loadDevs(), loadE2EResults()]);
+      await loadDevs();
       loadData();
     })();
   </script>

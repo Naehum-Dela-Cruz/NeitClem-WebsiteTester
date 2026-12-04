@@ -28,6 +28,7 @@ jobs:
         DB_USERNAME: ${{ secrets.DB_USERNAME }}
         DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         DB_DATABASE: ${{ secrets.DB_DATABASE }}
+        SKIP_E2E_RESULTS: 'true'
       run: npm run upload:tidb
     - name: Commit test results
       if: ${{ !cancelled() && github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
