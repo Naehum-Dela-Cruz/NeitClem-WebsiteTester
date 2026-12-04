@@ -1,0 +1,62 @@
+{
+  "Convenience Store & Gas Station Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:43:29.886Z"
+  },
+  "Environmental Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:43:42.932Z"
+  },
+  "Excess Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:43:52.717Z"
+  },
+  "Firearms Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:44:06.796Z"
+  },
+  "Habitational Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:44:39.002Z"
+  },
+  "Liquor Liability Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:44:59.840Z"
+  },
+  "Contractors Verus Application": {
+    "status": "failed",
+    "checkedAt": "2026-12-04T16:46:33.976Z"
+  },
+  "Micro Cyber Liability Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:46:41.870Z"
+  },
+  "Title Agent Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:46:52.901Z"
+  },
+  "Product Liability Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:02.724Z"
+  },
+  "Ransomware Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:11.321Z"
+  },
+  "Real Estate Liability Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:22.087Z"
+  },
+  "Restaurant & Tavern Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:32.705Z"
+  },
+  "Special Events Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:41.999Z"
+  },
+  "Wrap-Up Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-04T16:47:50.854Z"
+  }
+}
