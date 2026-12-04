@@ -17,7 +17,7 @@ test('Product Liability Application end-to-end submission', async ({ page }) => 
     await page.getByRole('textbox', { name: 'Enter insured name' }).fill('test');
     await page.getByRole('textbox').nth(1).fill('2026-11-17');
     await page.getByRole('textbox', { name: 'Enter phone number' }).fill('123');
-    await page.getByRole('textbox', { name: 'Enter email address' }).fill('klamis@neitclem.com');
+    await page.getByRole('textbox', { name: 'Enter email address' }).fill('ndelacruz@neitclem.com');
     await page.getByRole('textbox', { name: 'Enter address' }).fill('test');
     await page.getByRole('textbox', { name: 'Enter city' }).first().fill('Los Angeles');
     await page.getByRole('combobox').first().selectOption('CA');
@@ -151,7 +151,7 @@ test('Product Liability Application end-to-end submission', async ({ page }) => 
 
     // Fill contact information modal
     await page.getByRole('textbox', { name: 'Sender Full Name *' }).fill('test');
-    await page.getByRole('textbox', { name: 'Sender Email Address *' }).fill('klamis@neitclem.com');
+    await page.getByRole('textbox', { name: 'Sender Email Address *' }).fill('ndelacruz@neitclem.com');
     await page.getByRole('checkbox', { name: 'By checking this box you' }).check();
 
     // Submit the application
