@@ -15,6 +15,15 @@ interface TestResult {
 
 interface E2EResult {
   status: string;
+  checkedAt?: string;
+}
+
+function toSqlDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid E2E checkedAt value: ${value}`);
+  }
+  return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 async function syncToTiDB() {
@@ -46,7 +55,7 @@ async function syncToTiDB() {
   }
 
   let e2eData: Record<string, string | E2EResult> = {};
-  if (!skipE2EResults && fs.existsSync(e2eFile)) {
+  if (fs.existsSync(e2eFile)) {
     try {
       e2eData = JSON.parse(fs.readFileSync(e2eFile, 'utf-8'));
     } catch {
@@ -80,6 +89,11 @@ async function syncToTiDB() {
   console.log('✅ Connected to TiDB.');
 
   try {
+    await connection.query(`
+      ALTER TABLE fact_application_test_execution
+      ADD COLUMN IF NOT EXISTS e2e_checked_at DATETIME DEFAULT NULL
+    `);
+
     // 1. Fetch apps and developers
     const [appRows] = await connection.query('SELECT app_id, app_name FROM dim_application');
     const appMap = new Map<string, number>();
@@ -93,19 +107,25 @@ async function syncToTiDB() {
       devMap.set(r.developer_name.toLowerCase(), r.developer_id);
     }
 
-    const previousE2EStatus = new Map<number, string | null>();
-    if (skipE2EResults) {
-      const [statusRows]: any = await connection.query(`
-        SELECT f.app_id, f.e2e_status
-        FROM fact_application_test_execution f
-        INNER JOIN (
-          SELECT app_id, MAX(execution_id) AS latest_execution_id
-          FROM fact_application_test_execution
-          GROUP BY app_id
-        ) latest ON f.execution_id = latest.latest_execution_id
-      `);
-      for (const row of statusRows) {
-        previousE2EStatus.set(row.app_id, row.e2e_status);
+    // Backfill the real E2E check time for legacy rows that were copied by daily HTTP runs.
+    for (const [appName, result] of Object.entries(e2eData)) {
+      if (typeof result === 'string' || !result.checkedAt) continue;
+      const appId = appMap.get(appName);
+      if (appId === undefined) continue;
+
+      const [legacyRows]: any = await connection.query(
+        `SELECT execution_id
+         FROM fact_application_test_execution
+         WHERE app_id = ? AND e2e_status = ? AND e2e_checked_at IS NULL
+         ORDER BY execution_id DESC
+         LIMIT 1`,
+        [appId, result.status]
+      );
+      if (legacyRows.length > 0) {
+        await connection.query(
+          'UPDATE fact_application_test_execution SET e2e_checked_at = ? WHERE execution_id = ?',
+          [toSqlDateTime(result.checkedAt), legacyRows[0].execution_id]
+        );
       }
     }
 
@@ -195,19 +215,20 @@ async function syncToTiDB() {
         }
       } catch { }
 
-      let e2eStatus: string | null = skipE2EResults
-        ? previousE2EStatus.get(appId) ?? null
-        : null;
+      let e2eStatus: string | null = null;
+      let e2eCheckedAt: string | null = null;
       if (!skipE2EResults && e2eData[res.name]) {
         const val = e2eData[res.name];
         e2eStatus = typeof val === 'string' ? val : val.status;
+        const checkedAt = typeof val === 'string' ? now.toISOString() : val.checkedAt || now.toISOString();
+        e2eCheckedAt = toSqlDateTime(checkedAt);
       }
 
       await connection.query(
         `INSERT INTO fact_application_test_execution 
-         (app_id, developer_id, test_run_id, date_id, time_id, http_status_code, is_http_ok, e2e_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [appId, devId, testRunId, dateId, timeId, res.status, res.ok ? 1 : 0, e2eStatus]
+         (app_id, developer_id, test_run_id, date_id, time_id, http_status_code, is_http_ok, e2e_status, e2e_checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [appId, devId, testRunId, dateId, timeId, res.status, res.ok ? 1 : 0, e2eStatus, e2eCheckedAt]
       );
       insertedCount++;
     }

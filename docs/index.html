@@ -113,7 +113,7 @@
     /* ── KPI Grid ── */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 18px;
       margin-bottom: 28px;
     }
@@ -174,7 +174,7 @@
     }
 
     .kpi-value {
-      font-size: 2.4rem;
+      font-size: 2rem;
       font-weight: 800;
       line-height: 1;
     }
@@ -203,7 +203,7 @@
     }
 
     .kpi-chart-wrap {
-      height: 55px;
+      height: 72px;
     }
 
     /* ── Table section ── */
@@ -566,29 +566,23 @@
   <main>
     <!-- KPI Cards -->
     <div class="kpi-grid">
-      <div class="kpi-card total">
-        <div class="kpi-label">Total Applications</div>
-        <div class="kpi-value" id="kpiTotal">—</div>
-        <div class="kpi-sub">in this test run</div>
-        <div class="kpi-chart-wrap"><canvas id="chartTotal"></canvas></div>
-      </div>
       <div class="kpi-card ok">
-        <div class="kpi-label">Status 200</div>
+        <div class="kpi-label">Status 200 / Total Applications</div>
         <div class="kpi-value" id="kpiOk">—</div>
-        <div class="kpi-sub">healthy responses</div>
+        <div class="kpi-sub">HTTP 200 responses across the application total</div>
         <div class="kpi-chart-wrap"><canvas id="chartOk"></canvas></div>
       </div>
-      <div class="kpi-card fail">
-        <div class="kpi-label">Not 200</div>
-        <div class="kpi-value" id="kpiFail">—</div>
-        <div class="kpi-sub">need attention</div>
-        <div class="kpi-chart-wrap"><canvas id="chartFail"></canvas></div>
+      <div class="kpi-card total">
+        <div class="kpi-label">Passed E2E Test / Total Applications</div>
+        <div class="kpi-value" id="kpiE2E">—</div>
+        <div class="kpi-sub">applications with a passing E2E result</div>
+        <div class="kpi-chart-wrap"><canvas id="chartE2E"></canvas></div>
       </div>
       <div class="kpi-card pct">
-        <div class="kpi-label">Success Rate</div>
-        <div class="kpi-value" id="kpiPct">—</div>
-        <div class="kpi-sub">% responding 200</div>
-        <div class="kpi-chart-wrap"><canvas id="chartPct"></canvas></div>
+        <div class="kpi-label">30-Day Uptime</div>
+        <div class="kpi-value" id="kpiUptime">—</div>
+        <div class="kpi-sub">days with all HTTP and E2E checks passing</div>
+        <div class="kpi-chart-wrap"><canvas id="chartUptime"></canvas></div>
       </div>
     </div>
 
@@ -626,7 +620,7 @@
             </th>
             <th class="sortable" onclick="sortBy('e2eStatus')" id="thE2E">End-to-End Test <span
                 class="sort-icon">↕</span></th>
-            <th class="sortable" onclick="sortBy('checkedAt')" id="thDate">Checked At <span class="sort-icon">↕</span>
+            <th class="sortable" onclick="sortBy('e2eCheckedAt')" id="thDate">E2E Check Date <span class="sort-icon">↕</span>
             </th>
           </tr>
         </thead>
@@ -723,53 +717,73 @@
     async function updateKPIs() {
       const all = tableRows.length;
       const ok = tableRows.filter(r => r.status === 200).length;
-      const fail = tableRows.filter(r => r.status !== 200).length;
-      const pct = all > 0 ? ((ok / all) * 100).toFixed(1) : '0.0';
+      const e2ePassed = tableRows.filter(r => isE2EPassed(r.e2eStatus)).length;
 
-      document.getElementById('kpiTotal').textContent = all;
-      document.getElementById('kpiOk').textContent = ok;
-      document.getElementById('kpiFail').textContent = fail;
-      document.getElementById('kpiPct').textContent = pct + '%';
+      document.getElementById('kpiOk').textContent = `${ok} / ${all}`;
+      document.getElementById('kpiE2E').textContent = `${e2ePassed} / ${all}`;
 
       let history = [];
       try {
         const res = await fetch('/api/history', { cache: 'no-store' });
-        if (res.ok) {
-          history = await res.json();
-        }
-      } catch { }
-
-      if (history.length === 0) {
-        history = [{ total: all, ok, fail, pct: parseFloat(pct) }];
+        if (!res.ok) throw new Error(`History request failed: ${res.status}`);
+        history = await res.json();
+      } catch (err) {
+        console.error('Error fetching KPI history:', err);
       }
 
-      const labels = history.map(() => '');
-      makeChart('chartTotal', labels, history.map(h => h.total), '#4f8ef7');
-      makeChart('chartOk', labels, history.map(h => h.ok), '#22c55e');
-      makeChart('chartFail', labels, history.map(h => h.fail), '#ef4444');
-      makeChart('chartPct', labels, history.map(h => h.pct), '#a3e635');
+      const days = Array.isArray(history.days) ? history.days : [];
+      const chartDays = days.length ? days : [{
+        httpOk: ok,
+        totalApplications: all,
+        e2ePassed,
+        healthy: false,
+      }];
+      const labels = days.length ? days.map(day => day.date) : [''];
+      const uptime = days.length === 30
+        ? (days.filter(day => day.healthy).length / 30 * 100).toFixed(1) + '%'
+        : '—';
+      document.getElementById('kpiUptime').textContent = uptime;
+
+      makeChart('chartOk', labels, [
+        { label: 'Status 200', data: chartDays.map(day => day.httpOk), color: '#22c55e' },
+        { label: 'Total applications', data: chartDays.map(day => day.totalApplications), color: '#4f8ef7' },
+      ], true);
+      makeChart('chartE2E', labels, [
+        { label: 'Passed E2E', data: chartDays.map(day => day.e2ePassed), color: '#22c55e' },
+        { label: 'Total applications', data: chartDays.map(day => day.totalApplications), color: '#4f8ef7' },
+      ], true);
+      makeChart('chartUptime', labels, [
+        { label: 'Uptime', data: chartDays.map(day => day.healthy ? 100 : 0), color: '#a3e635' },
+      ], false);
     }
 
-    function makeChart(id, labels, data, color) {
+    function makeChart(id, labels, datasets, showLegend) {
       if (charts[id]) charts[id].destroy();
       const ctx = document.getElementById(id).getContext('2d');
       charts[id] = new Chart(ctx, {
         type: 'line',
         data: {
           labels,
-          datasets: [{
-            data,
-            borderColor: color,
-            backgroundColor: color + '22',
+          datasets: datasets.map(dataset => ({
+            label: dataset.label,
+            data: dataset.data,
+            borderColor: dataset.color,
+            backgroundColor: dataset.color + '22',
             borderWidth: 2,
             tension: 0.4,
             pointRadius: 2,
-            fill: true,
-          }]
+            fill: false,
+          }))
         },
         options: {
           responsive: true, maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
+          plugins: {
+            legend: {
+              display: showLegend,
+              position: 'bottom',
+              labels: { color: '#94a3b8', boxWidth: 8, boxHeight: 8, font: { size: 8 }, padding: 6 },
+            },
+          },
           scales: { x: { display: false }, y: { display: false } },
           animation: { duration: 400 }
         }
@@ -805,7 +819,7 @@
     function e2eBadgeInfo(entry) {
       if (!entry) return { cls: 'e2e-nodata', dotCls: 'dot-none', text: 'No data' };
       const s = (typeof entry === 'string' ? entry : (entry.status || '')).toLowerCase();
-      if (s === 'passed' || s === 'pass' || s === 'success' || s === 'ok') {
+      if (isE2EPassed(s)) {
         return { cls: 'e2e-passed', dotCls: 'dot-200', text: 'Passed' };
       }
       if (s === 'failed' || s === 'fail' || s === 'error') {
@@ -815,6 +829,11 @@
         return { cls: 'e2e-pending', dotCls: 'dot-4xx', text: 'Pending' };
       }
       return { cls: 'e2e-nodata', dotCls: 'dot-none', text: s || 'No data' };
+    }
+
+    function isE2EPassed(status) {
+      const value = (status || '').toLowerCase();
+      return value === 'passed' || value === 'pass' || value === 'success' || value === 'ok';
     }
 
     function formatDate(d) {
@@ -829,7 +848,7 @@
       if (sortCol === col) sortAsc = !sortAsc;
       else { sortCol = col; sortAsc = true; }
       document.querySelectorAll('th.sortable').forEach(th => th.classList.remove('sorted'));
-      const map = { name: 'thName', status: 'thStatus', e2eStatus: 'thE2E', checkedAt: 'thDate' };
+      const map = { name: 'thName', status: 'thStatus', e2eStatus: 'thE2E', e2eCheckedAt: 'thDate' };
       if (map[col]) document.getElementById(map[col]).classList.add('sorted');
       renderTable();
     }
@@ -866,7 +885,7 @@
           if (sortCol === 'name') { va = a.name; vb = b.name; }
           if (sortCol === 'status') { va = a.status || 0; vb = b.status || 0; }
           if (sortCol === 'e2eStatus') { va = a.e2eStatus || ''; vb = b.e2eStatus || ''; }
-          if (sortCol === 'checkedAt') { va = a.checkedAt; vb = b.checkedAt; }
+          if (sortCol === 'e2eCheckedAt') { va = a.e2eCheckedAt || ''; vb = b.e2eCheckedAt || ''; }
           if (va < vb) return sortAsc ? -1 : 1;
           if (va > vb) return sortAsc ? 1 : -1;
           return 0;
@@ -886,7 +905,7 @@
       tbody.innerHTML = rows.map(r => {
         const sc = statusClass(r.status);
         const dc = dotClass(r.status);
-        const date = formatDate(new Date(r.checkedAt));
+        const date = formatDate(r.e2eCheckedAt ? new Date(r.e2eCheckedAt) : null);
         const devCls = r.dev ? `assigned-${r.dev.toLowerCase()}` : '';
         const safeName = r.name.replace(/'/g, "\\'");
         const e2eInfo = e2eBadgeInfo(r.e2eRaw);

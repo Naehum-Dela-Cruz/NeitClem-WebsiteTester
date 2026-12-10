@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import mysql from 'mysql2/promise';
 import path from 'path';
+import fs from 'fs';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -28,6 +29,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 // Database pool
 let pool: mysql.Pool | null = null;
+let e2eCheckDateSchemaReady: Promise<void> | null = null;
 
 function getPool(): mysql.Pool {
   if (!pool) {
@@ -58,33 +60,77 @@ function getPool(): mysql.Pool {
   return pool;
 }
 
+async function ensureE2ECheckDateColumn(db: mysql.Pool): Promise<void> {
+  if (!e2eCheckDateSchemaReady) {
+    e2eCheckDateSchemaReady = db.query(`
+      ALTER TABLE fact_application_test_execution
+      ADD COLUMN IF NOT EXISTS e2e_checked_at DATETIME DEFAULT NULL
+    `).then(() => undefined).catch((err: unknown) => {
+      e2eCheckDateSchemaReady = null;
+      throw err;
+    });
+  }
+  await e2eCheckDateSchemaReady;
+}
+
 // 1. Get all latest application test results directly from TiDB
 app.get('/api/applications', async (_req: Request, res: Response) => {
   try {
     const db = getPool();
+    await ensureE2ECheckDateColumn(db);
     const [rows]: any = await db.query(`
       SELECT 
         a.app_name AS name,
         a.target_url AS url,
         f.http_status_code AS status,
         f.is_http_ok AS ok,
-        f.e2e_status AS e2eStatus,
+        e.e2e_status AS e2eStatus,
         COALESCE(da.developer_name, df.developer_name, '') AS developer,
-        f.created_at AS checkedAt
+        f.created_at AS checkedAt,
+        e.e2e_checked_at AS e2eCheckedAt
       FROM dim_application a
       LEFT JOIN (
         SELECT f1.*
         FROM fact_application_test_execution f1
         INNER JOIN (
-          SELECT app_id, MAX(created_at) AS max_created
+          SELECT app_id, MAX(execution_id) AS latest_execution_id
           FROM fact_application_test_execution
           GROUP BY app_id
-        ) latest ON f1.app_id = latest.app_id AND f1.created_at = latest.max_created
+        ) latest ON f1.execution_id = latest.latest_execution_id
       ) f ON a.app_id = f.app_id
+      LEFT JOIN (
+        SELECT e1.*
+        FROM fact_application_test_execution e1
+        INNER JOIN (
+          SELECT app_id, MAX(e2e_checked_at) AS latest_e2e_checked_at
+          FROM fact_application_test_execution
+          WHERE e2e_status IS NOT NULL AND e2e_checked_at IS NOT NULL
+          GROUP BY app_id
+        ) latest ON e1.app_id = latest.app_id
+          AND e1.e2e_checked_at = latest.latest_e2e_checked_at
+      ) e ON a.app_id = e.app_id
       LEFT JOIN dim_developer da ON a.assigned_developer_id = da.developer_id
       LEFT JOIN dim_developer df ON f.developer_id = df.developer_id
       ORDER BY a.app_name ASC
     `);
+
+    const e2eFile = path.resolve('docs/data/e2e-results.json');
+    if (fs.existsSync(e2eFile)) {
+      try {
+        const latestE2E: Record<string, string | { status?: string; checkedAt?: string }> =
+          JSON.parse(fs.readFileSync(e2eFile, 'utf-8'));
+        for (const row of rows) {
+          if (!latestE2E[row.name]) continue;
+          const result = latestE2E[row.name];
+          const checkedAt = typeof result === 'string' ? null : result.checkedAt || null;
+          if (row.e2eCheckedAt && (!checkedAt || new Date(checkedAt) <= new Date(row.e2eCheckedAt))) continue;
+          row.e2eStatus = typeof result === 'string' ? result : result.status || null;
+          row.e2eCheckedAt = checkedAt;
+        }
+      } catch (err) {
+        console.error('Error reading latest E2E results file:', err);
+      }
+    }
 
     res.json(rows);
   } catch (err: any) {
@@ -97,30 +143,87 @@ app.get('/api/applications', async (_req: Request, res: Response) => {
 app.get('/api/history', async (_req: Request, res: Response) => {
   try {
     const db = getPool();
-    const [runs]: any = await db.query(`
+    await ensureE2ECheckDateColumn(db);
+    const [summaryRows]: any = await db.query(`
+      SELECT COUNT(*) AS totalApplications, DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today
+      FROM dim_application
+    `);
+    const [httpRuns]: any = await db.query(`
       SELECT 
-        r.test_run_id,
-        r.started_at,
+        DATE_FORMAT(r.started_at, '%Y-%m-%d') AS day,
         COUNT(f.execution_id) AS total,
-        SUM(CASE WHEN f.http_status_code = 200 THEN 1 ELSE 0 END) AS ok,
-        SUM(CASE WHEN f.http_status_code != 200 THEN 1 ELSE 0 END) AS fail
+        SUM(CASE WHEN f.http_status_code = 200 THEN 1 ELSE 0 END) AS ok
       FROM dim_test_run r
+      INNER JOIN (
+        SELECT DATE(started_at) AS run_date, MAX(test_run_id) AS test_run_id
+        FROM dim_test_run
+        WHERE started_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
+          AND started_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        GROUP BY DATE(started_at)
+      ) latest ON r.test_run_id = latest.test_run_id
       LEFT JOIN fact_application_test_execution f ON r.test_run_id = f.test_run_id
       GROUP BY r.test_run_id, r.started_at
-      ORDER BY r.started_at DESC
-      LIMIT 10
+      ORDER BY r.started_at ASC
+    `);
+    const [e2eRuns]: any = await db.query(`
+      SELECT
+        DATE_FORMAT(f.e2e_checked_at, '%Y-%m-%d') AS day,
+        COUNT(f.execution_id) AS total,
+        SUM(CASE
+          WHEN LOWER(TRIM(f.e2e_status)) IN ('passed', 'pass', 'success', 'ok') THEN 1
+          ELSE 0
+        END) AS passed
+      FROM fact_application_test_execution f
+      INNER JOIN (
+        SELECT app_id, DATE(e2e_checked_at) AS e2e_date, MAX(execution_id) AS latest_execution_id
+        FROM fact_application_test_execution
+        WHERE e2e_status IS NOT NULL
+          AND e2e_checked_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)
+          AND e2e_checked_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        GROUP BY app_id, DATE(e2e_checked_at)
+      ) latest ON f.execution_id = latest.latest_execution_id
+      GROUP BY DATE(f.e2e_checked_at)
+      ORDER BY DATE(f.e2e_checked_at) ASC
     `);
 
-    // Reverse to chronological order for charts
-    const history = runs.reverse().map((r: any) => {
-      const total = Number(r.total) || 0;
-      const ok = Number(r.ok) || 0;
-      const fail = Number(r.fail) || 0;
-      const pct = total > 0 ? parseFloat(((ok / total) * 100).toFixed(1)) : 0;
-      return { total, ok, fail, pct, ts: new Date(r.started_at).getTime() };
+    const totalApplications = Number(summaryRows[0].totalApplications) || 0;
+    const httpByDay = new Map<string, { total: number; passed: number }>();
+    for (const run of httpRuns) {
+      httpByDay.set(String(run.day), {
+        total: Number(run.total) || 0,
+        passed: Number(run.ok) || 0,
+      });
+    }
+    const e2eByDay = new Map<string, { total: number; passed: number }>();
+    for (const run of e2eRuns) {
+      e2eByDay.set(String(run.day), {
+        total: Number(run.total) || 0,
+        passed: Number(run.passed) || 0,
+      });
+    }
+    const today = new Date(`${summaryRows[0].today}T00:00:00Z`);
+    const days = Array.from({ length: 30 }, (_value, index) => {
+      const date = new Date(today);
+      date.setUTCDate(today.getUTCDate() - 29 + index);
+      const day = date.toISOString().slice(0, 10);
+      const http = httpByDay.get(day) || { total: 0, passed: 0 };
+      const e2e = e2eByDay.get(day) || { total: 0, passed: 0 };
+      const healthy = totalApplications > 0
+        && http.total === totalApplications
+        && http.passed === totalApplications
+        && e2e.passed === e2e.total;
+      return {
+        date: day,
+        totalApplications,
+        httpTotal: http.total,
+        httpOk: http.passed,
+        e2eTotal: e2e.total,
+        e2ePassed: e2e.passed,
+        healthy,
+      };
     });
 
-    res.json(history);
+    res.json({ totalApplications, days });
   } catch (err: any) {
     console.error('Error fetching history:', err.message);
     res.status(500).json({ error: err.message });
