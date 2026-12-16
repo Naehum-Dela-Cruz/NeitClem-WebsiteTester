@@ -1,8 +1,21 @@
 name: Weekly End-to-End Tests
 on:
   schedule:
-    - cron: '0 8 * * 2'  # Every Tuesday at 08:00 UTC (Midnight PST)
+    - cron: '0 8 * * 1-5'  # Monday-Friday at 08:00 UTC (Midnight PST)
   workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Batch/shard to run (1-5 for Mon-Fri, or all)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - '5'
 
 jobs:
   e2e:
@@ -19,10 +32,28 @@ jobs:
       run: npm ci
     - name: Install Playwright Browsers
       run: npx playwright install --with-deps
+    - name: Determine shard for batch
+      id: shard
+      run: |
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          BATCH="${{ inputs.batch }}"
+          if [ -n "$BATCH" ] && [ "$BATCH" != "all" ]; then
+            echo "flag=--shard=${BATCH}/5" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=" >> "$GITHUB_OUTPUT"
+          fi
+        else
+          DAY=$(date -u +%u)
+          if [ "$DAY" -ge 1 ] && [ "$DAY" -le 5 ]; then
+            echo "flag=--shard=${DAY}/5" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=" >> "$GITHUB_OUTPUT"
+          fi
+        fi
     - name: Run E2E Submission Tests
       env:
         E2E_RESULTS: 'true'
-      run: npx playwright test --grep-invert "Applications Library Tests"
+      run: npx playwright test --grep-invert "Applications Library Tests" ${{ steps.shard.outputs.flag }}
     - name: Upload E2E results to TiDB
       if: ${{ !cancelled() }}
       env:
@@ -38,8 +69,11 @@ jobs:
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
         git add docs/data/e2e-results.json
-        git diff --cached --quiet || git commit -m "chore: update e2e results [skip ci]"
-        git push
+        if ! git diff --cached --quiet; then
+          git commit -m "chore: update e2e results [skip ci]"
+          git pull --rebase
+          git push
+        fi
     - uses: actions/upload-artifact@v4
       if: ${{ !cancelled() }}
       with:
