@@ -33,15 +33,15 @@
   },
   "Product Liability Application": {
     "status": "passed",
-    "checkedAt": "2026-12-08T20:04:52.887Z"
+    "checkedAt": "2026-12-17T14:47:48.875Z"
   },
   "Ransomware Application": {
     "status": "passed",
-    "checkedAt": "2026-12-08T20:05:00.268Z"
+    "checkedAt": "2026-12-17T14:47:56.878Z"
   },
   "Real Estate Liability Application": {
     "status": "passed",
-    "checkedAt": "2026-12-08T20:05:09.636Z"
+    "checkedAt": "2026-12-17T14:48:07.926Z"
   },
   "Restaurant & Tavern Application": {
     "status": "passed",
@@ -58,5 +58,13 @@
   "Wrap-Up Application": {
     "status": "passed",
     "checkedAt": "2026-12-08T20:05:40.368Z"
+  },
+  "Owner's Interest Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-17T14:47:16.884Z"
+  },
+  "Pharmacy Professional Application": {
+    "status": "passed",
+    "checkedAt": "2026-12-17T14:47:39.143Z"
   }
 }
