@@ -10330,5 +10330,19 @@
     "status": 200,
     "ok": true,
     "checkedAt": "2026-12-26T14:33:54.753Z"
+  },
+  {
+    "name": "Habitational Application",
+    "url": "https://habitational.gratusinc.org/",
+    "status": 200,
+    "ok": true,
+    "checkedAt": "2026-12-27T14:56:30.294Z"
+  },
+  {
+    "name": "Inland Marine Application",
+    "url": "https://inland-marine.gratusinc.org/",
+    "status": 200,
+    "ok": true,
+    "checkedAt": "2026-12-27T14:56:32.419Z"
   }
 ]
